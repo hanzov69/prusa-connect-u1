@@ -26,6 +26,9 @@ on:
 permissions:
   contents: read
   packages: write
+  # For the keep-alive step: GitHub switches a schedule off after 60 days
+  # with no activity in the repository, and this repository changes rarely.
+  actions: write
 
 concurrency:
   group: build
@@ -49,6 +52,14 @@ jobs:
     steps:
       - name: Log in to the registry
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # Enabling a workflow that is enabled counts as activity, so the
+      # schedule is never retired for want of a commit.
+      - name: Keep the schedule alive
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/build.yml/enable"
 
       - name: Work out what to build
         id: plan

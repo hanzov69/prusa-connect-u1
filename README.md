@@ -71,7 +71,8 @@ and on demand:
    result starts and reports the expected version, and publishes it.
 
 So a new Prusa Connect release gets its image within about six hours, and so
-does a new driver version.
+does a new driver version. GitHub cannot notify one repository of a release
+in another, which is why this is a schedule and not a trigger.
 
 **When no image appears for a release:** the tests in step 3 failed, almost
 always because that release changed the driver SDK, which Prusa says can still
