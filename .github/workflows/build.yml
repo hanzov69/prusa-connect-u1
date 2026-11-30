@@ -35,9 +35,11 @@ env:
   UPSTREAM: prusa3d/prusa-connect
   DRIVER: hanzov69/pcl-u1-driver
   IMAGE: ghcr.io/${{ github.repository_owner }}/prusa-connect-u1
-  # How many of the newest releases are looked at. More than one, so a release
-  # whose build failed is tried again when the driver catches up.
-  RELEASES: "2"
+  # How many of the newest releases are looked at. One: the driver is written
+  # against the current SDK, and its tests fail against an older release's. A
+  # release whose build failed is tried again at every run for as long as it
+  # is the newest.
+  RELEASES: "1"
 
 jobs:
   plan:

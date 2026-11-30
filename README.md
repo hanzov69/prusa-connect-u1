@@ -60,10 +60,10 @@ only when you change the tag. Back up before you upgrade.
 One workflow, [`build.yml`](.github/workflows/build.yml), runs every six hours
 and on demand:
 
-1. It asks GitHub for Prusa Connect's newest releases and the driver's newest
+1. It asks GitHub for Prusa Connect's newest release and the driver's newest
    version tag.
-2. For each release that has no image for that driver version, it checks out
-   both at those exact versions.
+2. If that release has no image for that driver version, it checks out both
+   at those exact versions.
 3. It runs the driver's tests against that release, which include the
    conformance suite Prusa publishes for drivers.
 4. It builds the server with the driver using Prusa's own `compose-build`
@@ -80,7 +80,9 @@ happen during the beta. The failed run is listed under
 then, stay on the previous release.
 
 To build at once, or to build a particular pair of versions, run the workflow
-by hand from the Actions tab.
+by hand from the Actions tab. Only the newest release is built automatically:
+the driver follows the current SDK, and an older release may not build with
+it.
 
 ## Licence
 
