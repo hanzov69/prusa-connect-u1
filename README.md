@@ -45,7 +45,7 @@ to your `config.yaml`, and restart. Your data stays as it is.
 
 | tag | what it is |
 |---|---|
-| `<release>-u1-<driver>` | One Prusa Connect release with one driver version, for example `0.1.0-beta.2-u1-0.1.0`. It never moves |
+| `<release>-u1-<driver>` | One Prusa Connect release with one driver version, for example `0.1.0-beta.2-u1-0.1.1`. It never moves |
 | `<release>-u1` | That Prusa Connect release with the newest driver, for example `0.1.0-beta.2-u1` |
 | `latest` | The newest Prusa Connect release with the newest driver |
 
