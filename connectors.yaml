@@ -1,0 +1,13 @@
+# Add this under the `core:` line of Prusa Connect's config.yaml, keeping the
+# two-space indent. It is not a file the server reads by itself.
+  connectors:
+    # Prusa printers. Writing a connectors block replaces the built-in
+    # default, so leave this out and they stop connecting.
+    xbuddy:
+      type: xbuddy
+    # Snapmaker U1.
+    u1:
+      type: snapmaker-u1
+      config:
+        # Pairings of printers that dial in, kept across restarts.
+        state_file: /config/config.d/snapmaker-u1.json

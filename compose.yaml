@@ -1,0 +1,41 @@
+# Prusa Connect with the Snapmaker U1 driver. This is Prusa's own example
+# (docs/src/content/docs/container.md in prusa-connect) with the image changed.
+#
+# Beside this file you need config.yaml from the Prusa Connect release, with
+# the connectors block from connectors.yaml added under `core:`.
+services:
+  prusa-connect:
+    # An exact Prusa Connect version. Change it here to upgrade.
+    image: ghcr.io/hanzov69/prusa-connect-u1:0.1.0-beta.2-u1
+    container_name: prusa_connect
+    restart: unless-stopped
+    ports:
+      # The browser, the API and the printers.
+      - "8080:8080"
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      # The database and the settings the server writes.
+      - prusa_connect_config:/config/config.d
+      # The uploaded print files.
+      - prusa_connect_storage:/storage
+      - prusa_connect_data:/data
+      - prusa_connect_files:/files
+      # Large uploads pass through /tmp.
+      - prusa_connect_tmp:/tmp
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+# Fixed names, the ones Prusa's example uses, so a server moved from the
+# official image finds its data.
+volumes:
+  prusa_connect_config:
+    name: prusa-connect_prusa_connect_config
+  prusa_connect_storage:
+    name: prusa-connect_prusa_connect_storage
+  prusa_connect_data:
+    name: prusa-connect_prusa_connect_data
+  prusa_connect_files:
+    name: prusa-connect_prusa_connect_files
+  prusa_connect_tmp:
+    name: prusa-connect_prusa_connect_tmp

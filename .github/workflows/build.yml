@@ -1,0 +1,189 @@
+name: build
+
+# Builds Prusa Connect with the Snapmaker U1 driver compiled in, for each
+# Prusa Connect release that has no image yet.
+#
+# Nothing here is told about a release: GitHub sends no event to another
+# repository. The schedule asks upstream what its newest releases are and asks
+# the registry which of them already have an image.
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      pcl_version:
+        description: "Prusa Connect version to build, without the v (empty: the newest releases)"
+        required: false
+      driver_ref:
+        description: "Driver tag to build with (empty: the newest v* tag)"
+        required: false
+      force:
+        description: "Build even if the image exists"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: prusa3d/prusa-connect
+  DRIVER: hanzov69/pcl-u1-driver
+  IMAGE: ghcr.io/${{ github.repository_owner }}/prusa-connect-u1
+  # How many of the newest releases are looked at. More than one, so a release
+  # whose build failed is tried again when the driver catches up.
+  RELEASES: "2"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+    steps:
+      - name: Log in to the registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Work out what to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WANT_PCL: ${{ inputs.pcl_version }}
+          WANT_DRIVER: ${{ inputs.driver_ref }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+
+          # Newest first, as the API lists them. Drafts are not releases yet.
+          released=$(gh api "repos/$UPSTREAM/releases?per_page=20" \
+            --jq '[.[] | select(.draft | not) | .tag_name | ltrimstr("v")] | .[]')
+          newest=$(echo "$released" | head -n 1)
+
+          if [ -n "$WANT_PCL" ]; then
+            versions="${WANT_PCL#v}"
+          else
+            versions=$(echo "$released" | head -n "$RELEASES")
+          fi
+
+          if [ -n "$WANT_DRIVER" ]; then
+            driver="$WANT_DRIVER"
+          else
+            driver=$(git ls-remote --tags --refs --sort=-v:refname \
+              "https://github.com/$DRIVER.git" 'v*' | head -n 1 | sed 's|.*refs/tags/||')
+          fi
+
+          if [ -z "$driver" ] || [ -z "$versions" ]; then
+            echo "::error::no driver tag or no upstream release was found"
+            exit 1
+          fi
+
+          builds='[]'
+          for pcl in $versions; do
+            tag="$pcl-u1-${driver#v}"
+            if [ "$FORCE" != "true" ] && docker manifest inspect "$IMAGE:$tag" >/dev/null 2>&1; then
+              echo "$IMAGE:$tag exists"
+              continue
+            fi
+
+            latest=false
+            [ "$pcl" = "$newest" ] && latest=true
+
+            echo "to build: $IMAGE:$tag"
+            builds=$(jq -c --arg pcl "$pcl" --arg driver "$driver" --arg tag "$tag" --argjson latest "$latest" \
+              '. + [{pcl: $pcl, driver: $driver, tag: $tag, latest: $latest}]' <<<"$builds")
+          done
+
+          echo "builds=$builds" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.builds != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        build: ${{ fromJSON(needs.plan.outputs.builds) }}
+    env:
+      PCL: ${{ matrix.build.pcl }}
+      TAG: ${{ matrix.build.tag }}
+      DRIVER_TAG: ${{ matrix.build.driver }}
+    steps:
+      - name: Check out the driver
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DRIVER }}
+          ref: ${{ matrix.build.driver }}
+
+      - name: Check out Prusa Connect ${{ matrix.build.pcl }}
+        run: |
+          git clone -q --depth 1 --branch "v$PCL" "https://github.com/$UPSTREAM.git" .upstream/prusa-connect
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # The driver against this release's SDK: Prusa's conformance suite and
+      # the driver's own cases. A release that changed the SDK stops here, and
+      # no image is published for it until the driver is updated.
+      - name: Test the driver against this release
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Build the web app stage
+        run: |
+          docker build -f .upstream/prusa-connect/docker/server/Dockerfile \
+            --target app-builder -t pcl-app-builder .upstream/prusa-connect
+
+      - name: Build the images
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            docker build --platform "linux/$arch" \
+              --build-arg "PCL_VERSION=$PCL" \
+              --build-arg "DRIVER_VERSION=${DRIVER_TAG#v}" \
+              --build-arg "IMAGE_SOURCE=https://github.com/${{ github.repository }}" \
+              -t "$IMAGE:$TAG-$arch" .
+          done
+
+      - name: Check the server starts and names the driver
+        run: |
+          set -euo pipefail
+          reported=$(docker run --rm "$IMAGE:$TAG-amd64" --version)
+          echo "$reported"
+          case "$reported" in *"$PCL+u1"*) ;; *) echo "::error::unexpected version"; exit 1 ;; esac
+          test "$(docker image inspect "$IMAGE:$TAG-arm64" --format '{{.Architecture}}')" = arm64
+
+      - name: Log in to the registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          docker push "$IMAGE:$TAG-amd64"
+          docker push "$IMAGE:$TAG-arm64"
+
+          tags=(-t "$IMAGE:$TAG" -t "$IMAGE:$PCL-u1")
+          if [ "${{ matrix.build.latest }}" = "true" ]; then
+            tags+=(-t "$IMAGE:latest")
+          fi
+
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
+          docker buildx imagetools inspect "$IMAGE:$TAG"
+
+      - name: Summary
+        run: |
+          {
+            echo "### Published"
+            echo
+            echo "- \`$IMAGE:$TAG\`"
+            echo "- \`$IMAGE:$PCL-u1\`"
+            [ "${{ matrix.build.latest }}" = "true" ] && echo "- \`$IMAGE:latest\`"
+            echo
+            echo "Prusa Connect \`$PCL\`, driver \`${{ matrix.build.driver }}\`, linux/amd64 and linux/arm64."
+          } >> "$GITHUB_STEP_SUMMARY"
